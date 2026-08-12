@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superset-mcp-server
+  namespace: superset
+  labels:
+    app: superset-mcp-server
+    component: mcp-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: superset-mcp-server
+  template:
+    metadata:
+      labels:
+        app: superset-mcp-server
+        component: mcp-service
+    spec:
+      containers:
+        - name: mcp-service
+          image: superset-mcp:mcp        # local name
+          imagePullPolicy: Never         # don't try to pull from registry
+          ports:
+            - name: mcp
+              containerPort: 5008
+              protocol: TCP
+          env:
+            - name: SUPERSET_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-secrets
+                  key: SUPERSET_BASE_URL
+            - name: SUPERSET_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-secrets
+                  key: SUPERSET_USERNAME
+            - name: SUPERSET_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-secrets
+                  key: SUPERSET_PASSWORD
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-secrets
+                  key: MCP_AUTH_TOKEN
+            
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 400m
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 5008
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 5008
+            initialDelaySeconds: 10
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: superset-mcp-svc
+  namespace: superset
+  labels:
+    app: superset-mcp-server
+  annotations:
+    cloud.google.com/backend-config: '{"default": "superset-mcp-backendconfig"}'
+spec:
+  type: ClusterIP
+  ports:
+    - port: 5008
+      targetPort: 5008
+      protocol: TCP
+      name: mcp
+  selector:
+    app: superset-mcp-server
