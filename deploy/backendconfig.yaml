@@ -10,5 +10,6 @@ spec:
     healthyThreshold: 2
     unhealthyThreshold: 3
     type: HTTP
-    requestPath: /healthz
+    # Only send traffic to pods that are logged in to Superset.
+    requestPath: /readyz
     port: 5008

@@ -1,0 +1,138 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superset-mcp-server
+  namespace: superset
+  labels:
+    app: superset-mcp-server
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: superset-mcp-server
+  template:
+    metadata:
+      labels:
+        app: superset-mcp-server
+    spec:
+      # The server never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp-service
+          # Replace with the image you pushed to your registry.
+          image: registry.example.com/superset-mcp:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: mcp
+              containerPort: 5008
+              protocol: TCP
+          env:
+            - name: MCP_TRANSPORT
+              value: streamable-http
+            - name: SUPERSET_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: superset-mcp-secrets
+                  key: SUPERSET_BASE_URL
+            - name: SUPERSET_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: superset-mcp-secrets
+                  key: SUPERSET_USERNAME
+            - name: SUPERSET_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: superset-mcp-secrets
+                  key: SUPERSET_PASSWORD
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: superset-mcp-secrets
+                  key: MCP_AUTH_TOKEN
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          # Gives the process up to 60s to start before liveness begins.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: mcp
+            periodSeconds: 2
+            failureThreshold: 30
+          # Liveness only checks the process. It must not depend on Superset,
+          # otherwise a Superset outage would restart every pod.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: mcp
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Readiness checks that we are logged in to Superset.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: mcp
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: superset-mcp-svc
+  namespace: superset
+  labels:
+    app: superset-mcp-server
+  annotations:
+    cloud.google.com/backend-config: '{"default": "superset-mcp-backendconfig"}'
+spec:
+  type: ClusterIP
+  selector:
+    app: superset-mcp-server
+  ports:
+    - name: mcp
+      port: 5008
+      targetPort: mcp
+      protocol: TCP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: superset-mcp-server
+  namespace: superset
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: superset-mcp-server
